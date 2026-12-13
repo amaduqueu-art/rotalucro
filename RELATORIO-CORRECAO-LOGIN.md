@@ -4,6 +4,7 @@
 **App:** RotaRendaComLucro (Next.js 14 + Supabase)
 **Produção:** https://opencode-temp-4ae76916.vercel.app
 **Versão publicada na Vercel:** 2.3.0 (commit `abae1d0`)
+**Correção publicada:** commit `f6aabbd` (deploy automático da Vercel)
 **Projeto Supabase:** `rtisxlezwlueppgmiqhe`
 
 ---
@@ -59,11 +60,15 @@ inacessível.
 > Evidência: `node_modules/@supabase/ssr/dist/module/createBrowserClient.js`
 > linha 41 → `flowType: "pkce"`
 
-### Causa 4 (agravante) — SMTP padrão do Supabase tem limite baixo
+### Causa 4 — O envio de e-mails do Supabase está estourado (limite de 2/hora)
 
-- O projeto usa o serviço de e-mail embutido do Supabase, que é limitado e cai
-  em spam com facilidade. Se aparecer "email rate limit exceeded", é preciso
-  esperar cerca de 1 hora ou configurar um SMTP próprio no dashboard.
+- O projeto usa o serviço de e-mail embutido do Supabase.
+- No teste final, a própria API respondeu:
+  `429 {"error_code":"over_email_send_rate_limit","msg":"email rate limit exceeded"}`.
+- Isso significa que os pedidos de recuperação feitos em sequência **não são
+  enviados** — o app recebia o erro, mas a tela antiga não explicava nada.
+  Depois da correção, o app mostra uma mensagem clara pedindo para aguardar
+  cerca de 1 hora (ou configurar SMTP próprio).
 
 ---
 
@@ -108,6 +113,8 @@ inacessível.
 
 ## 5. Como recuperar o acesso agora
 
+### Caminho normal (app)
+
 1. Abra https://opencode-temp-4ae76916.vercel.app/entrar
 2. Digite `maduqueu.silva@esuda.edu.br` e clique em **Esqueci minha senha**.
 3. Abra o e-mail **no mesmo navegador** em que fez o pedido (o fluxo PKCE usa um
@@ -115,6 +122,18 @@ inacessível.
 4. Na tela **"Defina uma nova senha"**, escolha a nova senha e salve.
 5. Se o login disser que o e-mail não foi confirmado, clique em
    **Reenviar e-mail de confirmação** e repita a abertura do link.
+
+> Se aparecer "Limite de e-mails do projeto atingido", aguarde cerca de 1 hora
+> desde o último envio. O limite do SMTP embutido do Supabase é de ~2 e-mails
+> por hora e foi atingido durante os testes.
+
+### Acesso imediato (sem depender de e-mail)
+
+No dashboard do Supabase (**Authentication → Users**), encontre a conta
+`maduqueu.silva@esuda.edu.br`, abra o menu da linha e use a opção de definir
+uma senha temporária / resetar a senha. Isso grava a senha direto no banco e
+não passa pelo SMTP. Se o usuário não existir, crie a conta por lá (com e-mail
+já confirmado) e depois entre no app.
 
 ---
 
@@ -131,6 +150,9 @@ inacessível.
    da 3.0 está no seu repositório local (`Desktop/rotalucro`) e **não** contém
    esta correção. Antes de publicar a 3.0, é preciso portar/mergear estes
    arquivos para lá — o fluxo de login da 3.0 tem o mesmo defeito.
+   **Atenção:** o `main` do GitHub agora está 9 commits à frente do seu repositório
+   local (`f6aabbd`). Faça `git pull`/merge antes do próximo push para não
+   sobrescrever esta correção.
 4. **Confirmação de e-mail**: se quiser facilitar o cadastro, o dashboard
    permite desmarcar *"Confirm email"* (Authentication → Providers → Email).
    Isso elimina a etapa de confirmação, mas exige e-mails válidos para
