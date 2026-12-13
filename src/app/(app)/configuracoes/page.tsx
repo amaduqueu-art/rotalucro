@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 
+import { ChangePasswordCard } from '@/components/change-password-card';
 import { DataResetCard } from '@/components/data-reset-card';
 import { DriverPixForm } from '@/components/driver-pix-form';
 import { EmailChangeCard } from '@/components/email-change-card';
@@ -25,6 +26,8 @@ export default function ConfiguracoesPage() {
       <DriverPixForm />
 
       <EmailChangeCard />
+
+      <ChangePasswordCard />
 
       <PixResetCard />
 

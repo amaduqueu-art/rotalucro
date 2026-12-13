@@ -3,8 +3,13 @@
  *
  * O Supabase usa o fluxo PKCE no navegador (`@supabase/ssr`): os links de
  * confirmação e de recuperação chegam com `?code=...` e precisam ser trocados
- * por uma sessão. O destino correto é a rota `/auth/confirm`, que faz essa
- * troca no servidor e só depois redireciona o motorista.
+ * por uma sessão.
+ *
+ * - Confirmação de e-mail: passa por `/auth/confirm`, que troca o código no
+ *   servidor e redireciona para o destino seguro.
+ * - Recuperação de senha: vai direto para `/redefinir-senha`. O Supabase pode
+ *   descartar a query string do `redirect_to`; apontando para a própria página
+ *   de redefinição, o destino não depende de `?next=...`.
  */
 
 export const RESET_PASSWORD_PATH = '/redefinir-senha';
@@ -17,9 +22,7 @@ export const CONFIRM_EMAIL_ROUTE = `${CONFIRM_EMAIL_PATH}?next=${encodeURICompon
 )}`;
 
 /** Destino do link de recuperação de senha. */
-export const RESET_PASSWORD_ROUTE = `${CONFIRM_EMAIL_PATH}?next=${encodeURIComponent(
-  RESET_PASSWORD_PATH,
-)}`;
+export const RESET_PASSWORD_ROUTE = RESET_PASSWORD_PATH;
 
 export function currentOrigin(fallback = ''): string {
   if (typeof window !== 'undefined') {
@@ -35,7 +38,9 @@ export function buildConfirmEmailUrl(origin: string, next = AFTER_LOGIN_PATH): s
 }
 
 export function buildResetPasswordUrl(origin: string): string {
-  return buildConfirmEmailUrl(origin, RESET_PASSWORD_PATH);
+  // Direto para a página de redefinição: o Supabase pode remover a query
+  // string do redirect_to, então não dá para depender de `?next=...`.
+  return `${origin}${RESET_PASSWORD_PATH}`;
 }
 
 /**

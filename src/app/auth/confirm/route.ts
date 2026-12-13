@@ -20,7 +20,12 @@ export async function GET(request: NextRequest) {
   const code = searchParams.get('code');
   const tokenHash = searchParams.get('token_hash');
   const type = (searchParams.get('type') ?? '') as EmailOtpType;
-  const next = safeNextPath(searchParams.get('next'));
+  const nextParam = searchParams.get('next');
+  // Links antigos de recuperação usavam `?next=/redefinir-senha`. O
+  // safeNextPath bloqueia essa rota de propósito (evita loop), então a
+  // intenção de recuperação precisa ser detectada antes.
+  const isRecovery = RECOVERY_TYPES.has(type) || nextParam === RESET_PASSWORD_PATH;
+  const next = safeNextPath(nextParam);
 
   const failure = (reason: string) =>
     NextResponse.redirect(new URL(`/entrar?erro=${reason}`, origin));
@@ -38,7 +43,9 @@ export async function GET(request: NextRequest) {
       return failure('link-expirado');
     }
 
-    return NextResponse.redirect(new URL(next, origin));
+    return NextResponse.redirect(
+      new URL(isRecovery ? RESET_PASSWORD_PATH : next, origin),
+    );
   }
 
   if (tokenHash) {
