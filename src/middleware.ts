@@ -7,8 +7,12 @@ import {
   isSupabaseConfigured,
 } from '@/lib/supabase/env';
 
-/** Rotas que não exigem sessão (login/cadastro). */
-const PUBLIC_PATHS = ['/entrar'];
+/** Rotas que não exigem sessão (login, confirmação de e-mail e nova senha). */
+const PUBLIC_PATHS = new Set(['/entrar', '/redefinir-senha', '/auth/confirm']);
+
+function isPublicPath(pathname: string): boolean {
+  return PUBLIC_PATHS.has(pathname) || pathname.startsWith('/auth/');
+}
 
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -47,18 +51,19 @@ export async function middleware(request: NextRequest) {
     user = null;
   }
 
-  const isPublicPath = PUBLIC_PATHS.some((path) =>
-    request.nextUrl.pathname.startsWith(path),
-  );
+  const pathname = request.nextUrl.pathname;
+  const publicPath = isPublicPath(pathname);
 
-  if (!user && !isPublicPath) {
+  if (!user && !publicPath) {
     const url = request.nextUrl.clone();
     url.pathname = '/entrar';
     url.search = '';
     return NextResponse.redirect(url);
   }
 
-  if (user && isPublicPath) {
+  // Quem já entrou não precisa ver o formulário de login — mas ainda pode
+  // abrir /redefinir-senha para trocar a senha.
+  if (user && pathname === '/entrar') {
     const url = request.nextUrl.clone();
     url.pathname = '/';
     url.search = '';

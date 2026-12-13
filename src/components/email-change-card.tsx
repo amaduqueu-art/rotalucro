@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { buildConfirmEmailUrl, currentOrigin } from '@/lib/auth-links';
 import { createClient } from '@/lib/supabase/client';
 import { getErrorMessage } from '@/lib/utils';
 
@@ -32,9 +33,14 @@ export function EmailChangeCard() {
     setSaving(true);
     try {
       const supabase = createClient();
-      const { error: updateError } = await supabase.auth.updateUser({
-        email: value,
-      });
+      const { error: updateError } = await supabase.auth.updateUser(
+        { email: value },
+        {
+          // Sem o /auth/confirm o link do novo e-mail cai numa rota protegida
+          // e o `code` é descartado pelo middleware.
+          emailRedirectTo: buildConfirmEmailUrl(currentOrigin()),
+        },
+      );
       if (updateError) throw updateError;
 
       toast.success('Confirmação enviada', {
