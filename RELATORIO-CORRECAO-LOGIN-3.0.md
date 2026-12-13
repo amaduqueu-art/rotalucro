@@ -12,17 +12,17 @@
 O login em si estava funcionando no Supabase, mas o **fluxo de recuperação de
 senha e de confirmação de e-mail estava quebrado em duas camadas**:
 
-1. **Configuração do Supabase:** a *Site URL* do projeto está como
-   `http://localhost:3000` e a lista de *Redirect URLs* não contém o domínio de
-   produção. Com isso, o Supabase **substitui o destino de todos os e-mails**
+1. **Configuração do Supabase (corrigida):** a *Site URL* do projeto estava como
+   `http://localhost:3000` e a lista de *Redirect URLs* não continha o domínio de
+   produção. Com isso, o Supabase **substituía o destino de todos os e-mails**
    (confirmação e recuperação) por `http://localhost:3000`.
 2. **Código do app (3.0):** não existia rota para trocar o `code` (PKCE) por
    sessão, não existia tela de nova senha e o middleware apagava a query string
    ao redirecionar para o login.
 
-A parte de **código foi corrigida e compilada com sucesso**. A parte de
-**configuração do Supabase precisa de 1 ajuste no painel** (o service role key
-não tem permissão para alterar a configuração de autenticação).
+A parte de **código foi corrigida e compilada com sucesso** e a
+**configuração do Supabase já está aplicada e validada** (Site URL apontando
+para produção; e-mail de recuperação enviado com HTTP 200).
 
 ---
 
@@ -128,36 +128,67 @@ npm run build  →  ✓ Compiled successfully
   alterar a senha em `/redefinir-senha`, sem depender do e-mail.** ✅
 
 Isso comprova que o fluxo de nova senha funciona quando existe sessão válida.
-O envio do link por e-mail continua dependente do ajuste da Site URL descrito
-na seção 5.
+
+### E-mail de recuperação (validação de 13/12/2026)
+
+- `POST /auth/v1/admin/generate_link` (type `recovery`, destino de produção)
+  **devolveu o destino correto**:
+  ```
+  redirect_to: https://opencode-temp-4ae76916.vercel.app/redefinir-senha
+  ```
+  Antes da correção devolvia `http://localhost:3000`.
+- Seguindo o link de verificação sem executá-lo: **HTTP 303** com
+  `Location: https://opencode-temp-4ae76916.vercel.app/redefinir-senha...`
+  — ou seja, o Supabase entrega o usuário na tela de nova senha do site.
+- `POST /auth/v1/recover` para `maduqueu.silva@esuda.edu.br`:
+  **HTTP 200** e `recovery_sent_at = 2026-12-13T16:16:13Z` (13:16 local).
+  O e-mail de recuperação **foi enviado**.
+- O `429` que aparecia antes mudou de significado: agora é apenas o
+  *cooldown* de 60 segundos entre pedidos (`"you can only request this after
+  NN seconds"`), não mais o limite total de e-mails.
+
+### Versão publicada no site
+
+O bundle em produção (`/_next/static/chunks/app/(auth)/entrar/page-*.js`)
+contém `resetPasswordForEmail`, `redirectTo: buildResetPasswordUrl(origin)`,
+`redefinir-senha` e `auth/confirm` — isto é, **o deploy já é a versão
+corrigida**. Não é necessário publicar a 3.0 para o login funcionar.
 
 ---
 
-## 5. O que falta para o acesso voltar 100% (ação no painel)
+## 5. Configuração do Supabase (concluída)
 
-O `service_role` **não** altera a configuração de autenticação. Faça uma vez:
+**Authentication → URL Configuration** (aplicado e validado):
 
-1. Abra o painel do Supabase do projeto `rtisxlezwlueppgmiqhe`.
-2. **Authentication → URL Configuration**:
-   - **Site URL:** `https://opencode-temp-4ae76916.vercel.app`
-   - **Redirect URLs:** adicione
-     - `https://opencode-temp-4ae76916.vercel.app/**`
-     - `http://localhost:3000/**` (para desenvolvimento)
-3. Salve. Os próximos e-mails já apontam para o site certo.
-4. **Authentication → Providers → Email**: se quiser facilitar, desmarque
-   *Confirm email* (opcional).
-5. **SMTP:** o serviço embutido limita ~2 e-mails/hora. Para uso real,
-   configure Resend/SendGrid.
+- **Site URL:** `https://opencode-temp-4ae76916.vercel.app`
+- **Redirect URLs:**
+  ```
+  https://opencode-temp-4ae76916.vercel.app/**
+  http://localhost:3000/**
+  ```
 
-Enquanto a Site URL não for corrigida, o e-mail de recuperação **sempre**
-apontará para `localhost:3000`, não importa o que o código faça.
+> Importante: o `service_role` **não** altera essa configuração
+> (`/auth/v1/admin/settings` responde `404` e a Management API responde
+> `401`). O ajuste precisa ser feito no painel ou com um Personal Access
+> Token `sbp_...`.
 
-### Acesso imediato (sem depender de e-mail)
+Recomendações que **não** bloqueiam mais o acesso:
 
-- No painel: **Authentication → Users →** conta
-  `maduqueu.silva@esuda.edu.br` **→ definir senha temporária**; ou
-- Peça para eu definir uma senha temporária pela API de administração
-  (service role) e depois troque em **Configurações → Alterar senha**.
+1. **SMTP próprio** (Resend, SendGrid): o serviço embutido do Supabase tem
+   limite baixo de e-mails/hora. Para uso real, configure um SMTP.
+2. **Confirmação de e-mail**: `mailer_autoconfirm = false`. Quem cria conta
+   nova precisa confirmar pelo e-mail — o link já funciona, mas depende do
+   SMTP.
+3. **Domínio próprio**: ver seção 6.
+
+### Acesso sem depender de e-mail
+
+- **Configurações → Alterar senha** (rota `/redefinir-senha`), disponível na
+  versão 3.0, troca a senha com a sessão ativa.
+- Pelo painel do Supabase: **Authentication → Users →** conta
+  `maduqueu.silva@esuda.edu.br` **→ definir senha**.
+- Pela API de administração (service role):
+  `PUT /auth/v1/admin/users/{id}` com `{ "password": "..." }`.
 
 ---
 

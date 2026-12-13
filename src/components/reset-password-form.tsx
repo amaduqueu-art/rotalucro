@@ -133,6 +133,9 @@ export function ResetPasswordForm({
       if (cancelled) return;
 
       if (data.session) {
+        // Links antigos chegam com #access_token=... na URL; remover da barra
+        // de endereço evita deixar o token no histórico do navegador.
+        window.history.replaceState(null, '', '/redefinir-senha');
         setStatus('ready');
         return;
       }
