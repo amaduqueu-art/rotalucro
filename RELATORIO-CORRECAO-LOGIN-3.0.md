@@ -110,11 +110,26 @@ e-mail e a tela de redefinição.
 
 ## 4. Validação executada
 
+### Build
+
 ```
 npm run build  →  ✓ Compiled successfully
                   ✓ Checking validity of types
                   rotas: /auth/confirm, /redefinir-senha, /entrar, /painel
 ```
+
+### Login e troca de senha (teste real)
+
+- Senha temporária definida pela API de administração do Supabase para
+  `maduqueu.silva@esuda.edu.br`.
+- Login testado na API (`POST /auth/v1/token?grant_type=password`): **200 OK**,
+  sessão criada.
+- **Teste confirmado pelo usuário (13/12/2026): entrou no sistema e conseguiu
+  alterar a senha em `/redefinir-senha`, sem depender do e-mail.** ✅
+
+Isso comprova que o fluxo de nova senha funciona quando existe sessão válida.
+O envio do link por e-mail continua dependente do ajuste da Site URL descrito
+na seção 5.
 
 ---
 
@@ -146,7 +161,39 @@ apontará para `localhost:3000`, não importa o que o código faça.
 
 ---
 
-## 6. Pendências importantes
+## 6. Domínio próprio (opcional)
+
+Situação consultada em 13/12/2026:
+
+| Domínio | Situação |
+| --- | --- |
+| `rotalucro.com` | Registrado, expira em 07/01/2027, DNS no GoDaddy |
+| `rotarendalucro.com` | Não registrado (disponível para compra) |
+| `rotarendacomlucro.com` | Não registrado (disponível) |
+
+Para usar um domínio próprio:
+
+1. **Vercel → projeto `opencode-temp-4ae76916` → Settings → Domains → Add**
+   `rotalucro.com` (e `www.rotalucro.com`).
+2. No registrador (GoDaddy), criar os registros que a Vercel indicar
+   (normalmente `A @ → 76.76.21.21` e `CNAME www → cname.vercel-dns.com`).
+3. **Supabase → Authentication → URL Configuration:**
+   - **Site URL:** `https://rotalucro.com`
+   - **Redirect URLs:**
+     ```
+     https://rotalucro.com/**
+     https://www.rotalucro.com/**
+     https://opencode-temp-4ae76916.vercel.app/**
+     http://localhost:3000/**
+     ```
+4. **Vercel → Environment Variables:** `NEXT_PUBLIC_SITE_URL = https://rotalucro.com`.
+
+O código não precisa mudar: os links de autenticação usam
+`window.location.origin`, então acompanham automaticamente o domínio acessado.
+
+---
+
+## 7. Pendências importantes
 
 1. **Não publique a 3.0 ainda:** as migrações `migration-3.0-saas.sql` e
    `migration-3.1-incidents-oil.sql` **não foram aplicadas** no Supabase.
