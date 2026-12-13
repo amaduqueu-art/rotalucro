@@ -5,6 +5,7 @@ import {
   Banknote,
   Check,
   CreditCard,
+  Crown,
   Fuel,
   Gauge,
   Loader2,
@@ -22,25 +23,32 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 
+import { useEntitlements } from '@/components/entitlements-provider';
 import { PixQrDialog, type PixCharge } from '@/components/pix-qr-dialog';
+import { LockedFeatureCard, ProGateDialog } from '@/components/pro-gate';
 import { RefuelDialog } from '@/components/refuel-dialog';
 import { RouteMapPanel } from '@/components/route-map-panel';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Modal } from '@/components/ui/modal';
 import { Textarea } from '@/components/ui/textarea';
+import { useDriverProfile } from '@/hooks/use-driver-profile';
 import { useRides } from '@/hooks/use-rides';
 import { useRouteTracker } from '@/hooks/use-route-tracker';
 import { useSpeechRecognition } from '@/hooks/use-speech-recognition';
-import { BRAND, formatPixKey } from '@/lib/brand';
 import { computeRideMetrics, parseDecimal, round } from '@/lib/calc';
 import { LIMITS, PAYMENT_OPTIONS } from '@/lib/constants';
 import { allocateFuel } from '@/lib/fuel-allocation';
+import {
+  isRideLimitError,
+  RIDE_LIMIT_MESSAGE,
+} from '@/lib/saas/errors';
 import {
   formatBRL,
   formatConsumption,
@@ -50,7 +58,7 @@ import {
   parseDatetimeLocal,
   toDatetimeLocalValue,
 } from '@/lib/format';
-import { createPixTxid } from '@/lib/pix';
+import { createPixTxid, formatPixKey } from '@/lib/pix';
 import { parseStoredRoute } from '@/lib/route';
 import { createClient } from '@/lib/supabase/client';
 import type {
@@ -123,6 +131,35 @@ export function RideForm({ ride, initialFare }: RideFormProps) {
   const [pixOpen, setPixOpen] = useState(false);
   const [generatingQr, setGeneratingQr] = useState(false);
   const [refuelOpen, setRefuelOpen] = useState(false);
+  const [gate, setGate] = useState<{
+    title: string;
+    description: string;
+  } | null>(null);
+  const [limitReached, setLimitReached] = useState(false);
+
+  const { entitlements, refresh: refreshEntitlements } = useEntitlements();
+  const canUseVoice = entitlements.features.voiceAssistant;
+  const canUseRoute = entitlements.features.routeMap;
+  const limitBlocked =
+    !isEdit &&
+    !entitlements.isPro &&
+    (limitReached || entitlements.remainingRides === 0);
+
+  function openVoiceGate() {
+    setGate({
+      title: 'Ditado por voz é Pro',
+      description:
+        'Fale o valor da corrida e deixe o app preencher o campo. O ditado e o assistente de voz fazem parte do plano Pro.',
+    });
+  }
+
+  function openRouteGate() {
+    setGate({
+      title: 'Rota no mapa é Pro',
+      description:
+        'Capture o GPS e salve o trajeto de cada corrida. Disponível no plano Pro, sem chave de API paga.',
+    });
+  }
 
   const rideAtRef = useRef<HTMLInputElement>(null);
   const fareRef = useRef<HTMLInputElement>(null);
@@ -133,6 +170,8 @@ export function RideForm({ ride, initialFare }: RideFormProps) {
 
   const { rides, refuels, refuelsError, addRefuel, reload: reloadRides } =
     useRides();
+  const { profile: pixProfile, loading: pixProfileLoading } =
+    useDriverProfile();
   const initialRoute = useMemo(() => parseStoredRoute(ride?.route), [ride?.route]);
   const tracker = useRouteTracker(
     initialRoute,
@@ -300,6 +339,16 @@ export function RideForm({ ride, initialFare }: RideFormProps) {
 
     setFormError(null);
 
+    if (limitBlocked) {
+      setLimitReached(true);
+      setFormError(RIDE_LIMIT_MESSAGE);
+      setGate({
+        title: 'Limite do plano gratuito',
+        description: RIDE_LIMIT_MESSAGE,
+      });
+      return;
+    }
+
     if (!validate()) return;
 
     setSubmitting(true);
@@ -401,6 +450,7 @@ export function RideForm({ ride, initialFare }: RideFormProps) {
       }
 
       void reloadRides();
+      void refreshEntitlements();
 
       setSavedCharge({
         id: record.id,
@@ -410,6 +460,20 @@ export function RideForm({ ride, initialFare }: RideFormProps) {
       });
       setAskQrOpen(true);
     } catch (error) {
+      if (isRideLimitError(error)) {
+        setLimitReached(true);
+        setFormError(RIDE_LIMIT_MESSAGE);
+        setGate({
+          title: 'Limite do plano gratuito',
+          description: RIDE_LIMIT_MESSAGE,
+        });
+        void refreshEntitlements();
+        toast.error('Limite de corridas atingido', {
+          description: RIDE_LIMIT_MESSAGE,
+        });
+        return;
+      }
+
       let message = getErrorMessage(
         error,
         'Não foi possível salvar a corrida. Tente novamente.',
@@ -493,6 +557,48 @@ export function RideForm({ ride, initialFare }: RideFormProps) {
           </div>
         ) : null}
 
+        {!isEdit && !entitlements.isPro ? (
+          <div
+            className={cn(
+              'rounded-xl border p-4 text-sm',
+              limitBlocked
+                ? 'border-destructive/30 bg-red-50 text-red-950 dark:bg-red-950/40 dark:text-red-100'
+                : 'border-border bg-secondary/40',
+            )}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="flex items-center gap-2 font-bold">
+                  <Crown className="size-4 text-accent" aria-hidden="true" />
+                  {limitBlocked
+                    ? 'Limite do plano gratuito atingido'
+                    : `${entitlements.remainingRides ?? 0} de ${entitlements.rideLimit ?? 30} corridas grátis neste mês`}
+                </p>
+                <p
+                  className={cn(
+                    'mt-1 text-xs leading-relaxed',
+                    limitBlocked ? '' : 'text-muted-foreground',
+                  )}
+                >
+                  {limitBlocked
+                    ? RIDE_LIMIT_MESSAGE
+                    : 'Assine o Pro para corridas ilimitadas, ditado por voz, rota no mapa e exportação.'}
+                </p>
+              </div>
+              <Link
+                href="/assinatura"
+                className={cn(
+                  buttonVariants({ variant: 'accent', size: 'sm' }),
+                  'shrink-0',
+                )}
+              >
+                <Crown aria-hidden="true" />
+                Virar Pro
+              </Link>
+            </div>
+          </div>
+        ) : null}
+
         <fieldset disabled={submitting} className="min-w-0 space-y-6">
           <div className="space-y-2">
             <Label htmlFor="ride-at">
@@ -551,18 +657,22 @@ export function RideForm({ ride, initialFare }: RideFormProps) {
                 type="button"
                 variant={speech.listening ? 'accent' : 'outline'}
                 size="icon"
-                onClick={speech.toggle}
-                disabled={!speech.supported || submitting}
+                onClick={canUseVoice ? speech.toggle : openVoiceGate}
+                disabled={submitting || (canUseVoice && !speech.supported)}
                 aria-label={
-                  speech.listening
-                    ? 'Parar de ouvir o valor da corrida'
-                    : 'Ditar o valor da corrida por voz'
+                  !canUseVoice
+                    ? 'Ditado por voz (recurso Pro)'
+                    : speech.listening
+                      ? 'Parar de ouvir o valor da corrida'
+                      : 'Ditar o valor da corrida por voz'
                 }
-                aria-pressed={speech.listening}
+                aria-pressed={canUseVoice ? speech.listening : undefined}
                 title={
-                  speech.supported
-                    ? 'Ditar o valor por voz'
-                    : 'Entrada por voz indisponível neste navegador'
+                  !canUseVoice
+                    ? 'Ditado por voz disponível no plano Pro'
+                    : speech.supported
+                      ? 'Ditar o valor por voz'
+                      : 'Entrada por voz indisponível neste navegador'
                 }
                 className={cn(
                   'size-11 shrink-0',
@@ -806,6 +916,7 @@ export function RideForm({ ride, initialFare }: RideFormProps) {
             </div>
           </div>
 
+          {canUseRoute ? (
           <div className="space-y-3 rounded-2xl border bg-card p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
@@ -888,6 +999,13 @@ export function RideForm({ ride, initialFare }: RideFormProps) {
               </p>
             ) : null}
           </div>
+          ) : (
+            <LockedFeatureCard
+              title="Rota no mapa"
+              description="Registre o trajeto com GPS e veja o mini-mapa de cada corrida. Este recurso faz parte do plano Pro."
+              onUpgrade={openRouteGate}
+            />
+          )}
 
           <div className="space-y-2">
             <Label htmlFor="extra-expenses">
@@ -1100,10 +1218,29 @@ export function RideForm({ ride, initialFare }: RideFormProps) {
               <QrCode className="size-4 text-accent" aria-hidden="true" />
               Recebimento via PIX
             </p>
-            <p className="mt-2 leading-relaxed text-muted-foreground">
-              Chave {BRAND.pix.keyType} de <strong>{BRAND.owner}</strong>:{' '}
-              <span className="font-mono">{formatPixKey()}</span>
-            </p>
+            {pixProfile ? (
+              <p className="mt-2 leading-relaxed text-muted-foreground">
+                Chave {pixProfile.pix_key_type} de{' '}
+                <strong>{pixProfile.merchant_name}</strong>:{' '}
+                <span className="font-mono">
+                  {formatPixKey(pixProfile.pix_key, pixProfile.pix_key_type)}
+                </span>
+              </p>
+            ) : (
+              <p className="mt-2 leading-relaxed text-amber-800 dark:text-amber-200">
+                {pixProfileLoading
+                  ? 'Carregando sua chave PIX...'
+                  : 'Você ainda não cadastrou sua chave PIX. '}
+                {!pixProfileLoading ? (
+                  <Link
+                    href="/configuracoes"
+                    className="font-semibold underline underline-offset-2"
+                  >
+                    Configurar agora
+                  </Link>
+                ) : null}
+              </p>
+            )}
             {savedAlreadyPaid ? (
               <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-100">
                 Esta corrida já está marcada como paga. Ao gerar o QR Code, o
@@ -1159,6 +1296,13 @@ export function RideForm({ ride, initialFare }: RideFormProps) {
           setPixOpen(false);
           finish();
         }}
+      />
+
+      <ProGateDialog
+        open={Boolean(gate)}
+        onClose={() => setGate(null)}
+        title={gate?.title}
+        description={gate?.description ?? ''}
       />
     </>
   );

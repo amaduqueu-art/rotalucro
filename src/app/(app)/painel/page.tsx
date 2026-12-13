@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   title: 'Painel',
 };
 
-export default function HomePage() {
+export default function PainelPage() {
   return (
     <div className="space-y-6">
       <header className="space-y-1">

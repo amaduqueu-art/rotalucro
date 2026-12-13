@@ -2,12 +2,18 @@
 
 import { Eye, EyeOff, Loader2, Lock, LogIn, UserRound } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  buildConfirmEmailUrl,
+  buildResetPasswordUrl,
+  currentOrigin,
+  markRecoveryIntent,
+} from '@/lib/auth-links';
 import { PASSWORD_MIN_LENGTH } from '@/lib/constants';
 import { createClient } from '@/lib/supabase/client';
 import { cn, getErrorMessage } from '@/lib/utils';
@@ -43,6 +49,21 @@ const AUTH_ERROR_TRANSLATIONS: ReadonlyArray<{ match: string; message: string }>
       match: 'over_email_send_rate_limit',
       message: 'Muitas tentativas. Aguarde alguns minutos e tente novamente.',
     },
+    {
+      match: 'email rate limit exceeded',
+      message:
+        'Limite de e-mails do projeto atingido. Aguarde cerca de 1 hora e tente de novo (o Supabase limita os envios gratuitos).',
+    },
+    {
+      match: 'for security purposes',
+      message:
+        'Por segurança, aguarde alguns segundos antes de pedir outro e-mail.',
+    },
+    {
+      match: 'code verifier',
+      message:
+        'Este link foi aberto em outro navegador ou aparelho. Peça um novo link e abra no mesmo navegador.',
+    },
   ];
 
 function translateAuthMessage(message: string): string {
@@ -64,7 +85,36 @@ export function AuthForm() {
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [needsConfirmation, setNeedsConfirmation] = useState(false);
+  const [resending, setResending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  // Mensagens vindas de /auth/confirm (link expirado, inválido etc.).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const reason = params.get('erro');
+
+    if (!reason) return;
+
+    const messages: Record<string, string> = {
+      'link-expirado':
+        'O link do e-mail expirou ou já foi usado. Peça um novo em "Esqueci minha senha".',
+      'link-invalido':
+        'O link do e-mail não é válido. Peça um novo em "Esqueci minha senha".',
+      config:
+        'O app está sem as variáveis do Supabase neste ambiente. Avise o administrador.',
+    };
+
+    setNotice(messages[reason] ?? 'Não foi possível validar o link do e-mail.');
+
+    params.delete('erro');
+    const query = params.toString();
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${query ? `?${query}` : ''}`,
+    );
+  }, []);
 
   function clearError(field: keyof FieldErrors) {
     setErrors((previous) => {
@@ -81,6 +131,7 @@ export function AuthForm() {
     setErrors({});
     setFormError(null);
     setNotice(null);
+    setNeedsConfirmation(false);
   }
 
   function validate(): boolean {
@@ -109,6 +160,7 @@ export function AuthForm() {
 
     setFormError(null);
     setNotice(null);
+    setNeedsConfirmation(false);
 
     if (!validate()) return;
 
@@ -130,7 +182,7 @@ export function AuthForm() {
         }
 
         toast.success('Bem-vindo de volta!');
-        router.replace('/');
+        router.replace('/painel');
         router.refresh();
         return;
       }
@@ -139,8 +191,9 @@ export function AuthForm() {
         email: trimmedEmail,
         password,
         options: {
-          emailRedirectTo:
-            typeof window !== 'undefined' ? window.location.origin : undefined,
+          // O link do e-mail precisa passar por /auth/confirm para trocar o
+          // `code` (PKCE) por uma sessão antes de abrir o painel.
+          emailRedirectTo: buildConfirmEmailUrl(currentOrigin()),
         },
       });
 
@@ -151,7 +204,7 @@ export function AuthForm() {
         toast.success('Conta criada!', {
           description: 'Boa estrada — comece registrando sua primeira corrida.',
         });
-        router.replace('/');
+        router.replace('/painel');
         router.refresh();
         return;
       }
@@ -162,12 +215,21 @@ export function AuthForm() {
       setMode('signin');
       setConfirm('');
     } catch (error) {
-      const message = translateAuthMessage(
-        getErrorMessage(error, 'Não foi possível concluir. Tente novamente.'),
+      const rawMessage = getErrorMessage(
+        error,
+        'Não foi possível concluir. Tente novamente.',
+      );
+      const message = translateAuthMessage(rawMessage);
+
+      setNeedsConfirmation(
+        mode === 'signin' &&
+          rawMessage.toLowerCase().includes('email not confirmed'),
       );
       setFormError(message);
       toast.error(
-        mode === 'signin' ? 'Não foi possível entrar' : 'Não foi possível criar a conta',
+        mode === 'signin'
+          ? 'Não foi possível entrar'
+          : 'Não foi possível criar a conta',
         { description: message },
       );
     } finally {
@@ -177,6 +239,7 @@ export function AuthForm() {
 
   async function handleResetPassword() {
     const trimmedEmail = email.trim();
+
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setErrors((previous) => ({
         ...previous,
@@ -185,22 +248,79 @@ export function AuthForm() {
       return;
     }
 
+    setFormError(null);
+    setNotice(null);
+
     try {
       const supabase = createClient();
+
+      // Guarda a intenção: se o Supabase trocar o destino do link pela Site
+      // URL, o `?code=...` chega sem `type` e o app ainda saberá que deve
+      // abrir a tela de nova senha.
+      markRecoveryIntent();
+
       const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
-        redirectTo:
-          typeof window !== 'undefined' ? window.location.origin : undefined,
+        // O e-mail abre direto a página de nova senha.
+        redirectTo: buildResetPasswordUrl(currentOrigin()),
       });
+
       if (error) throw error;
+
+      setNotice(
+        `Se ${trimmedEmail} tiver conta, o link de recuperação chegará em instantes. ` +
+          'Abra o e-mail no mesmo navegador em que fez o pedido e confira o spam. ' +
+          'O link vale por 1 hora e só pode ser usado uma vez.',
+      );
       toast.success('E-mail de recuperação enviado', {
         description: 'Verifique sua caixa de entrada (e o spam).',
       });
     } catch (error) {
-      toast.error('Não foi possível enviar o e-mail', {
-        description: translateAuthMessage(
-          getErrorMessage(error, 'Tente novamente em instantes.'),
-        ),
+      const message = translateAuthMessage(
+        getErrorMessage(error, 'Tente novamente em instantes.'),
+      );
+      setFormError(message);
+      toast.error('Não foi possível enviar o e-mail', { description: message });
+    }
+  }
+
+  async function handleResendConfirmation() {
+    const trimmedEmail = email.trim();
+    if (resending) return;
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setErrors((previous) => ({
+        ...previous,
+        email: 'Informe o e-mail da conta para reenviar a confirmação.',
+      }));
+      return;
+    }
+
+    setResending(true);
+
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: trimmedEmail,
+        options: { emailRedirectTo: buildConfirmEmailUrl(currentOrigin()) },
       });
+
+      if (error) throw error;
+
+      setNeedsConfirmation(false);
+      setNotice(
+        `Confirmação reenviada para ${trimmedEmail}. Abra o e-mail no mesmo navegador e confira o spam.`,
+      );
+      toast.success('Confirmação reenviada', {
+        description: 'Confira sua caixa de entrada e o spam.',
+      });
+    } catch (error) {
+      const message = translateAuthMessage(
+        getErrorMessage(error, 'Não foi possível reenviar a confirmação agora.'),
+      );
+      toast.error('Não foi possível reenviar', { description: message });
+    } finally {
+      setResending(false);
     }
   }
 
@@ -244,12 +364,22 @@ export function AuthForm() {
       </div>
 
       {formError ? (
-        <p
+        <div
           role="alert"
           className="mt-4 rounded-xl border border-destructive/30 bg-red-50 p-3 text-sm text-red-950 dark:bg-red-950/40 dark:text-red-100"
         >
-          {formError}
-        </p>
+          <p>{formError}</p>
+          {needsConfirmation ? (
+            <button
+              type="button"
+              onClick={handleResendConfirmation}
+              disabled={resending}
+              className="mt-2 min-h-[44px] w-full rounded-lg border border-red-300 px-3 text-sm font-bold text-red-950 transition-colors hover:bg-red-100 disabled:opacity-60 dark:border-red-700 dark:text-red-100 dark:hover:bg-red-900/40"
+            >
+              {resending ? 'Reenviando...' : 'Reenviar e-mail de confirmação'}
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
       {notice ? (

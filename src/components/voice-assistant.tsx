@@ -2,6 +2,7 @@
 
 import {
   Bot,
+  Crown,
   Loader2,
   Mic,
   MicOff,
@@ -19,6 +20,8 @@ import {
   type FormEvent,
 } from 'react';
 
+import { useEntitlements } from '@/components/entitlements-provider';
+import { ProGateDialog } from '@/components/pro-gate';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Modal } from '@/components/ui/modal';
@@ -56,11 +59,22 @@ const SUGGESTIONS = [
  */
 export function VoiceAssistant() {
   const router = useRouter();
+  const { entitlements } = useEntitlements();
+  const canUseVoice = entitlements.features.voiceAssistant;
   const [open, setOpen] = useState(false);
+  const [gateOpen, setGateOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
     { id: 0, role: 'assistant', text: GREETING },
   ]);
   const [input, setInput] = useState('');
+
+  function handleOpen() {
+    if (!canUseVoice) {
+      setGateOpen(true);
+      return;
+    }
+    setOpen(true);
+  }
 
   const nextId = useRef(1);
   const listRef = useRef<HTMLDivElement>(null);
@@ -167,8 +181,12 @@ export function VoiceAssistant() {
     <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
-        aria-label="Abrir assistente de voz"
+        onClick={handleOpen}
+        aria-label={
+          canUseVoice
+            ? 'Abrir assistente de voz'
+            : 'Assistente de voz — recurso do plano Pro'
+        }
         aria-haspopup="dialog"
         aria-expanded={open}
         className={cn(
@@ -176,8 +194,17 @@ export function VoiceAssistant() {
           open && 'pointer-events-none opacity-0',
         )}
       >
-        <Sparkles className="size-5" aria-hidden="true" />
+        {canUseVoice ? (
+          <Sparkles className="size-5" aria-hidden="true" />
+        ) : (
+          <Crown className="size-5" aria-hidden="true" />
+        )}
         <span className="text-sm font-bold">Assistente</span>
+        {!canUseVoice ? (
+          <span className="rounded-full bg-accent-foreground/15 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide">
+            Pro
+          </span>
+        ) : null}
       </button>
 
       <Modal
@@ -351,6 +378,13 @@ export function VoiceAssistant() {
           </p>
         </div>
       </Modal>
+
+      <ProGateDialog
+        open={gateOpen}
+        onClose={() => setGateOpen(false)}
+        title="Assistente de voz é Pro"
+        description="Converse com o assistente, consulte o lucro por comando falado e registre corridas sem digitar. Disponível no plano Pro."
+      />
     </>
   );
 }

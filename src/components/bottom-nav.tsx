@@ -7,7 +7,7 @@ import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 
 const ITEMS = [
-  { href: '/', label: 'Início', icon: Home },
+  { href: '/painel', label: 'Painel', icon: Home },
   { href: '/registrar', label: 'Registrar', icon: PlusCircle, highlight: true },
   { href: '/abastecimentos', label: 'Abastecer', icon: Fuel },
   { href: '/historico', label: 'Histórico', icon: History },
@@ -17,7 +17,9 @@ export function BottomNav() {
   const pathname = usePathname();
 
   const isActive = (href: string) =>
-    href === '/' ? pathname === '/' : pathname.startsWith(href);
+    href === '/painel'
+      ? pathname === '/painel'
+      : pathname.startsWith(href);
 
   return (
     <nav

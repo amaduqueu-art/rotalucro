@@ -1,9 +1,18 @@
 'use client';
 
-import { AlertTriangle, PlusCircle, RefreshCcw, Wallet } from 'lucide-react';
+import {
+  AlertTriangle,
+  Crown,
+  Download,
+  PlusCircle,
+  RefreshCcw,
+  Wallet,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 
+import { useEntitlements } from '@/components/entitlements-provider';
+import { ProGateDialog } from '@/components/pro-gate';
 import { RideCard } from '@/components/ride-card';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -32,9 +41,17 @@ function periodStart(period: Period): number {
   return Date.now() - days * 24 * 60 * 60 * 1000;
 }
 
+function csvCell(value: string | number | null | undefined): string {
+  const text = value === null || value === undefined ? '' : String(value);
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
 export function RideList() {
   const { rides, loading, error, refreshing, reload, removeRide } = useRides();
+  const { entitlements } = useEntitlements();
   const [period, setPeriod] = useState<Period>('all');
+  const [gateOpen, setGateOpen] = useState(false);
+  const canExport = entitlements.features.csvExport;
 
   const filtered = useMemo(() => {
     if (!rides) return null;
@@ -63,6 +80,60 @@ export function RideList() {
     () => (filtered ?? []).reduce((sum, ride) => sum + ride.profit, 0),
     [filtered],
   );
+
+  function handleExport() {
+    if (!canExport) {
+      setGateOpen(true);
+      return;
+    }
+
+    const rows = filtered ?? [];
+    if (rows.length === 0) return;
+
+    const header = [
+      'Data e hora',
+      'Valor da corrida (R$)',
+      'Combustível rateado (R$)',
+      'Outras despesas (R$)',
+      'Lucro (R$)',
+      'KM inicial',
+      'KM final',
+      'KM rodados',
+      'Forma de pagamento',
+      'Status do pagamento',
+      'Observações',
+    ];
+
+    const lines = rows.map((ride) => [
+      new Date(ride.ride_at).toLocaleString('pt-BR'),
+      ride.fare.toFixed(2).replace('.', ','),
+      ride.fuel_cost.toFixed(2).replace('.', ','),
+      ride.extra_expenses.toFixed(2).replace('.', ','),
+      ride.profit.toFixed(2).replace('.', ','),
+      ride.km_initial,
+      ride.km_final ?? '',
+      ride.distance_km ?? '',
+      ride.payment_method,
+      ride.payment_status,
+      ride.notes ?? '',
+    ]);
+
+    const csv = [header, ...lines]
+      .map((row) => row.map((cell) => csvCell(cell)).join(';'))
+      .join('\r\n');
+
+    const blob = new Blob([`\uFEFF${csv}`], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `rotalucro-corridas-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
 
   if (loading) {
     return (
@@ -173,21 +244,42 @@ export function RideList() {
           })}
         </div>
 
-        {filtered ? (
-          <p className="text-sm font-bold tabular-nums text-muted-foreground">
-            {filtered.length}{' '}
-            {filtered.length === 1 ? 'corrida' : 'corridas'} ·{' '}
-            <span
-              className={cn(
-                totalProfit >= 0
-                  ? 'text-emerald-700 dark:text-emerald-300'
-                  : 'text-destructive',
-              )}
-            >
-              lucro {formatBRL(totalProfit)}
-            </span>
-          </p>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-3">
+          {filtered ? (
+            <p className="text-sm font-bold tabular-nums text-muted-foreground">
+              {filtered.length}{' '}
+              {filtered.length === 1 ? 'corrida' : 'corridas'} ·{' '}
+              <span
+                className={cn(
+                  totalProfit >= 0
+                    ? 'text-emerald-700 dark:text-emerald-300'
+                    : 'text-destructive',
+                )}
+              >
+                lucro {formatBRL(totalProfit)}
+              </span>
+            </p>
+          ) : null}
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExport}
+            disabled={!filtered || filtered.length === 0}
+            title={
+              canExport
+                ? 'Baixar as corridas filtradas em CSV'
+                : 'Exportação em CSV disponível no plano Pro'
+            }
+          >
+            {canExport ? (
+              <Download aria-hidden="true" />
+            ) : (
+              <Crown aria-hidden="true" />
+            )}
+            Exportar CSV
+          </Button>
+        </div>
       </div>
 
       {filtered && filtered.length === 0 ? (
@@ -246,6 +338,13 @@ export function RideList() {
           );
         })}
       </div>
+
+      <ProGateDialog
+        open={gateOpen}
+        onClose={() => setGateOpen(false)}
+        title="Exportar corridas é Pro"
+        description="Baixe o histórico filtrado em CSV para abrir no Excel ou na planilha que preferir. A exportação faz parte do plano Pro."
+      />
     </div>
   );
 }

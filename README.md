@@ -15,10 +15,37 @@ as próprias corridas.
 
 ---
 
-## O que mudou nesta versão (2.1)
+## O que mudou nesta versão (3.0 — SaaS)
+
+O app deixou de ser uma instalação única e virou um **SaaS com contas, planos e
+cobrança**, mantendo todas as funções de corrida, combustível, rota, PIX e
+assistente de voz.
 
 | Área | Novidade |
 | --- | --- |
+| **Site público** | A raiz `/` agora é uma landing page com planos; o painel fica em `/painel` |
+| **Planos** | **Grátis** com 30 corridas/mês e **Pro** com corridas ilimitadas, voz, rota, CSV e suporte prioritário |
+| **Preços** | **R$ 19,90/mês** ou **R$ 149/ano** (dois meses de economia) |
+| **Teste grátis** | 7 dias de Pro para contas novas |
+| **Clientes antigos** | Backfill de 12 meses de Pro na migração 3.0, sem perder dados |
+| **Limite no banco** | Trigger no PostgreSQL bloqueia a 31ª corrida do plano grátis (`RIDE_LIMIT_REACHED`) — a trava não é só visual |
+| **Cobrança** | **Mercado Pago Checkout Pro** (PIX/cartão) + **PIX manual** com aprovação do administrador |
+| **Assinatura** | Tela `/assinatura` com planos, checkout, PIX manual, cancelamento e histórico de pagamentos |
+| **Administração** | Tela `/admin` com métricas, busca de contas, conceder/revogar Pro, promover admin, resetar teste e aprovar PIX manual |
+| **Administrador** | O dono (**amaduqueu@gmail.com**) e e-mails em `ADMIN_EMAILS` têm acesso total e não passam pelo paywall |
+| **Paywall** | Voz, rota no mapa e exportação CSV abrem o convite para o Pro |
+
+> ⚠️ A migração 3.0 ainda **precisa ser executada** no SQL Editor do Supabase
+> antes de usar cobrança, planos e o painel administrativo em produção.
+
+---
+
+## O que mudou na versão 2.2
+
+| Área | Novidade |
+| --- | --- |
+| **PIX por motorista** | Cada taxista cadastra **sua própria chave** em **Configurações** (CPF, CNPJ, e-mail, celular ou aleatória). O QR Code usa os dados da conta logada — o app pode ser distribuído para vários motoristas sem editar código |
+| **Correção do banco** | `fuel_type` e `fuel_quantity` deixaram de ser obrigatórios em `rides`: era a causa do erro intermitente ao salvar uma corrida |
 | **Combustível** | **Abastecimento é um evento separado**: você informa quantidade/preço só quando abastece, pelo botão **“Abasteci agora”** |
 | **Rateio** | Cada abastecimento é dividido entre as corridas seguintes, **proporcionalmente aos KM** — uma corrida de R$ 10 não desconta um tanque de R$ 50 inteiro |
 | **Mapa** | Botão **“Iniciar rota”** abre um mini-mapa Leaflet/OpenStreetMap (gratuito, sem chave); a rota é salva com a corrida e pode ser revista no histórico |
@@ -28,7 +55,7 @@ as próprias corridas.
 | Entrada por voz | Botão de microfone ao lado do valor (Web Speech API, pt-BR) |
 | Assistente | Botão **Assistente** no canto da tela: consulta lucro, despesas, KM e **gasto real em abastecimento**, e abre o formulário com o valor falado |
 | Pagamento | Campo **Dinheiro, Cartão, PIX ou Aplicativo** |
-| PIX | Após salvar, o app pergunta se deve gerar o **QR Code PIX** (CPF `821.919.994-68`) |
+| PIX | Após salvar, o app pergunta se deve gerar o **QR Code PIX** com a chave cadastrada pelo motorista |
 | Confirmação | Botão **“Já recebi o pagamento”** grava o pagamento e mostra a mensagem de confirmação |
 | Despesas | Campo **Outras despesas** (pedágio, lavagem, lanche...) |
 | Lucro | **Lucro líquido = valor da corrida − combustível rateado − outras despesas** |
@@ -55,13 +82,24 @@ as próprias corridas.
 ```
 src/
 ├── app/
+│   ├── page.tsx                # Landing page pública
+│   ├── precos/                 # Planos e preços
+│   ├── termos/                 # Termos de uso
+│   ├── privacidade/            # Política de privacidade (LGPD)
 │   ├── (auth)/entrar/          # Login / criar conta / recuperar senha
 │   ├── (app)/                  # Área protegida (exige sessão)
-│   │   ├── page.tsx            # Painel do dia e do mês
+│   │   ├── painel/             # Painel do dia e do mês
 │   │   ├── registrar/          # Formulário de nova corrida
-│   │   ├── historico/          # Histórico por dia
+│   │   ├── historico/          # Histórico por dia + exportação CSV
 │   │   ├── abastecimentos/     # Histórico de abastecimentos
+│   │   ├── configuracoes/      # Chave PIX por motorista
+│   │   ├── assinatura/         # Planos, checkout e pagamentos
+│   │   ├── admin/              # Painel do administrador
 │   │   └── corrida/[id]/       # Edição da corrida + QR PIX
+│   ├── api/
+│   │   ├── entitlements/       # Direitos do usuário logado
+│   │   ├── billing/            # Checkout, cancelamento, PIX manual e webhook
+│   │   └── admin/              # Métricas e ações do administrador
 │   ├── layout.tsx              # Shell raiz, tema, metadados
 │   └── globals.css             # Design tokens (claro/escuro)
 ├── components/
@@ -71,37 +109,57 @@ src/
 │   ├── route-map.tsx           # Mapa Leaflet da rota
 │   ├── route-map-panel.tsx     # Wrapper dynamic (ssr: false)
 │   ├── pix-qr-dialog.tsx       # QR Code + copia e cola + confirmação
+│   ├── driver-pix-form.tsx     # Cadastro da chave PIX do motorista
 │   ├── ride-card.tsx           # Card com lucro e rota salva
 │   ├── dashboard-content.tsx   # Cards de resumo + abastecimentos
 │   ├── ride-list.tsx           # Histórico agrupado por dia
 │   ├── auth-form.tsx           # Login/cadastro
 │   ├── voice-assistant.tsx     # Assistente: voz, comandos e respostas
+│   ├── entitlements-provider.tsx # Direitos/plano no cliente
+│   ├── pro-gate.tsx            # Convite ao Pro + cartão bloqueado
+│   ├── subscription-panel.tsx  # Planos, checkout, PIX e histórico
+│   ├── admin-panel.tsx         # Métricas e ações do administrador
+│   ├── plan-banner.tsx         # Aviso de plano/limite no topo
+│   ├── site-footer.tsx         # Rodapé público
 │   ├── theme-toggle.tsx        # Alternância claro/escuro
 │   └── ui/                     # Button, Input, Select, Modal, etc.
 ├── hooks/
+│   ├── use-driver-profile.ts   # Chave PIX do motorista logado (RLS)
 │   ├── use-rides.ts            # Corridas + abastecimentos e rateio
 │   ├── use-route-tracker.ts    # watchPosition + fallback manual
 │   ├── use-speech-recognition.ts # Ditado do valor da corrida
 │   ├── use-voice-command.ts    # Ditado de comandos do assistente
 │   └── use-speech-synthesis.ts # Respostas faladas (TTS)
 ├── lib/
-│   ├── brand.ts                # ← NOME, DONO e CHAVE PIX (edite aqui)
+│   ├── brand.ts                # ← NOME e DONO (a chave PIX é por motorista)
 │   ├── assistant.ts            # Comandos, períodos, resumos e respostas
 │   ├── calc.ts                 # Lucro, despesas, rendimento, consumo
 │   ├── fuel-allocation.ts      # Rateio por janela/KM
 │   ├── route.ts                # Haversine, parsing e limite de pontos
-│   ├── pix.ts                  # BR Code (copia e cola) + CRC16
+│   ├── pix.ts                  # BR Code por tipo de chave + máscaras + CRC16
 │   ├── speech.ts               # “oitenta e cinco reais” → 85.00
 │   ├── constants.ts            # Combustíveis, pagamentos, limites
 │   ├── format.ts               # BRL, datas, km, unidades
 │   ├── utils.ts                # cn() + mensagens de erro
-│   └── supabase/               # clients browser/server + tipos
+│   ├── saas/                   # Planos, direitos, cobrança e admin
+│   │   ├── plans.ts            # Preços e recursos de cada plano
+│   │   ├── entitlements.ts     # Cálculo puro do que o usuário pode usar
+│   │   ├── admin.ts            # E-mails e papéis de administrador
+│   │   ├── activation.ts       # Ativação de Pro (Mercado Pago e manual)
+│   │   ├── mercadopago.ts      # Checkout Pro + assinatura do webhook
+│   │   ├── server.ts           # Leitura de perfil/assinatura no servidor
+│   │   └── config.ts           # URL pública e PIX manual do SaaS
+│   └── supabase/               # clients browser/server/admin + tipos
 └── types/web-speech.d.ts       # Tipagem da Web Speech API
 supabase/
 ├── schema.sql                  # Schema mestre (instalação limpa)
-└── migration-2.1-fuel-route.sql # Migração 2.1 para projetos já instalados
+├── migration-2.1-fuel-route.sql # Migração 2.1 para projetos já instalados
+├── migration-2.2-driver-pix.sql # Chave PIX por motorista + correção de rides
+└── migration-3.0-saas.sql      # Perfis, assinaturas, cobrança e limite grátis
 scripts/test-assistant.ts       # Testes do assistente
 scripts/test-fuel-route.ts      # Testes de rateio e rota
+scripts/test-pix.ts             # Testes do BR Code por tipo de chave
+scripts/test-saas.ts            # Testes de planos, direitos e limites
 ```
 
 ---
@@ -114,15 +172,29 @@ scripts/test-fuel-route.ts      # Testes de rateio e rota
    o [`supabase/migration-2.1-fuel-route.sql`](supabase/migration-2.1-fuel-route.sql)
    e clique em **Run**. Isso cria `fuel_refuels`, transfere os abastecimentos
    antigos das corridas e adiciona as colunas de rota.
-3. **Instalação limpa:** rode apenas o
-   [`supabase/schema.sql`](supabase/schema.sql), que já contém o equivalente
-   da migração 2.1.
+3. **Projeto já instalado (2.1):** rode também o
+   [`supabase/migration-2.2-driver-pix.sql`](supabase/migration-2.2-driver-pix.sql).
+   Ele cria `driver_profiles` (chave PIX por motorista) e corrige o erro ao
+   salvar corrida.
+4. **Projeto já instalado (2.2) — obrigatório para o SaaS:** rode o
+   [`supabase/migration-3.0-saas.sql`](supabase/migration-3.0-saas.sql).
+   Ele cria `profiles`, `subscriptions`, `billing_payments`, `billing_events`,
+   `audit_log` e `app_migrations`, aplica o **teste de 7 dias**, o **backfill de
+   12 meses de Pro** para clientes antigos, promove o dono a administrador e
+   instala o **trigger que limita o plano grátis a 30 corridas/mês**.
+5. **Instalação limpa:** rode o [`supabase/schema.sql`](supabase/schema.sql)
+   (equivalente às migrações 2.1 e 2.2) e, em seguida, o
+   [`supabase/migration-3.0-saas.sql`](supabase/migration-3.0-saas.sql).
 
-Ambos os scripts são **reexecutáveis** e preservam as corridas existentes.
+Todos os scripts são **reexecutáveis** e preservam as corridas existentes.
 
 > ⚠️ A migração 2.1 é **obrigatória** para abastecimentos e rota funcionarem.
 > Sem ela o app continua lendo as corridas, mas os botões de abastecimento e
 > o salvamento da rota falham.
+>
+> ⚠️ A migração 2.2 é **obrigatória** para o PIX e para salvar corridas sem
+> erro. Sem ela, o app avisa que o perfil PIX está indisponível e o insert de
+> corridas pode falhar porque `fuel_type`/`fuel_quantity` ainda são `NOT NULL`.
 
 ### Como o combustível é rateado
 
@@ -165,7 +237,24 @@ e se reequilibra conforme novas corridas são registradas.
 | `created_at` / `updated_at` | timestamptz | Auditoria |
 
 As colunas antigas `fuel_type`, `fuel_quantity` e `fuel_unit_price` continuam na
-tabela apenas para histórico/migração; o app não as usa mais em corridas.
+tabela apenas para histórico/migração; o app não as usa mais em corridas. Desde
+a 2.2 elas são **opcionais** (`NULL`) e a constraint
+`rides_fuel_quantity_positive` aceita `NULL` — foi essa rigidez que causava o
+erro intermitente ao salvar.
+
+### Modelo da tabela `driver_profiles`
+
+| Coluna | Tipo | Descrição |
+| --- | --- | --- |
+| `user_id` | uuid (PK → `auth.users`) | Dono do perfil (RLS) |
+| `pix_key_type` | enum | `CPF`, `CNPJ`, `EMAIL`, `TELEFONE`, `ALEATORIA` |
+| `pix_key` | text | Chave cadastrada pelo motorista (1 a 77 caracteres) |
+| `merchant_name` | text | Nome no comprovante (até 25) |
+| `merchant_city` | text | Cidade no comprovante (até 15) |
+| `created_at` / `updated_at` | timestamptz | Auditoria |
+
+Cada usuário autenticado tem **no máximo uma linha** (`user_id` é PK) e só
+acessa a própria. O app grava com `upsert(..., { onConflict: 'user_id' })`.
 
 ### Modelo da tabela `fuel_refuels`
 
@@ -182,8 +271,8 @@ tabela apenas para histórico/migração; o app não as usa mais em corridas.
 | `station` / `notes` | text | Posto e observações (opcionais) |
 
 **RLS:** `select`/`insert`/`update`/`delete` apenas para `authenticated` e
-somente quando `auth.uid() = user_id` — em **ambas** as tabelas. Visitante
-anônimo não lê nada.
+somente quando `auth.uid() = user_id` — em **todas** as tabelas (`rides`,
+`fuel_refuels` e `driver_profiles`). Visitante anônimo não lê nada.
 
 ---
 
@@ -195,9 +284,40 @@ Copie `.env.example` para `.env.local` e preencha com os dados do projeto
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://SEU-PROJETO.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=sua-anon-key-aqui
+SUPABASE_SERVICE_ROLE_KEY=sua-service-role-key-aqui
 ```
 
-A `anon key` é pública por design: quem protege os dados é o **RLS**.
+A `anon key` é pública por design: quem protege os dados é o **RLS**. A
+**service role key** dá acesso total ao banco e só pode existir no servidor —
+nunca a prefixe com `NEXT_PUBLIC_` nem a coloque no navegador.
+
+### Variáveis do SaaS (cobrança e administração)
+
+```env
+# URL pública (links de retorno do Mercado Pago e webhook).
+NEXT_PUBLIC_SITE_URL=https://seudominio.com.br
+
+# E-mails com acesso de administrador (o dono já é promovido pela migração 3.0).
+ADMIN_EMAILS=amaduqueu@gmail.com
+
+# Mercado Pago Checkout Pro. Sem o token, o app usa o PIX manual.
+MERCADO_PAGO_ACCESS_TOKEN=seu-access-token
+MERCADO_PAGO_WEBHOOK_SECRET=seu-segredo-do-webhook
+
+# PIX manual de recebimento do SaaS (não é a chave pessoal do motorista).
+MANUAL_PIX_KEY=sua-chave-pix-do-saas
+MANUAL_PIX_KEY_TYPE=EMAIL
+MANUAL_PIX_NAME=Maduqueu Antonio
+MANUAL_PIX_CITY=BRASIL
+
+# WhatsApp de suporte (somente números, com DDI).
+NEXT_PUBLIC_SUPPORT_WHATSAPP=5511999999999
+```
+
+> O app funciona **sem** Mercado Pago: nesse caso, a tela `/assinatura` mostra o
+> PIX manual e o administrador aprova o pagamento em `/admin`. Sem a service
+> role key, as rotas de cobrança e administração respondem com erro de
+> configuração — o restante do app continua funcionando.
 
 ### Login e confirmação de e-mail
 
@@ -226,7 +346,7 @@ Abra http://localhost:3000, crie sua conta e registre a primeira corrida.
 npm run build   # typecheck + build de produção
 npm start       # serve o build
 npm run lint    # ESLint
-npm test        # testes do assistente + rateio/rota
+npm test        # assistente + rateio/rota + BR Code PIX + planos/direitos
 ```
 
 > A **entrada por voz** usa a Web Speech API nativa do navegador. Funciona em
@@ -237,7 +357,7 @@ npm test        # testes do assistente + rateio/rota
 
 ## 4. Personalização (marca e PIX)
 
-Tudo o que é pessoal está em **`src/lib/brand.ts`**:
+A **marca** fica em `src/lib/brand.ts`:
 
 ```ts
 export const BRAND = {
@@ -246,19 +366,19 @@ export const BRAND = {
   shortName: 'RotaRenda',
   tagline: 'Cada corrida, mais lucro no seu bolso.',
   owner: 'Maduqueu Antônio',
-  pix: {
-    key: '82191999468',          // CPF (somente números)
-    keyType: 'CPF',
-    merchantName: 'MADUQUEU ANTONIO',
-    merchantCity: 'BRASIL',
-  },
+  year: 2026,
 } as const;
 ```
 
-- O cabeçalho, rodapé, metadados e o QR Code leem desse arquivo.
-- A chave PIX fica **visível no QR Code**, como exige o PIX — não é segredo.
+- Cabeçalho, rodapé, metadados e PWA leem desse arquivo.
+- **A chave PIX não fica mais no código.** Cada motorista cadastra a sua em
+  **Configurações** (link no cabeçalho). Ela é salva em `driver_profiles`,
+  protegida por RLS — por isso o mesmo app serve vários taxistas.
+- Tipos aceitos: **CPF, CNPJ, e-mail, celular e chave aleatória**. O BR Code
+  normaliza CPF/CNPJ para dígitos, e-mail para minúsculas e celular com `+55`;
+  a chave aleatória é mantida exatamente como o banco a forneceu.
+- A chave fica **visível no QR Code**, como exige o PIX — não é segredo.
   Nunca coloque senhas, tokens ou dados bancários no app.
-- Para trocar a cidade do recebedor no BR Code, ajuste `merchantCity`.
 
 ### Sobre “patentear” o aplicativo
 
@@ -278,13 +398,20 @@ INPI (não no código).
 
 ## 5. Como o PIX funciona (e o limite dele)
 
-1. Ao salvar/editar uma corrida, o app pergunta: **“Gerar QR Code PIX?”**.
-2. Se aceitar, ele gera o **BR Code estático** com valor, chave CPF, nome do
-   recebedor e um `txid` único da corrida.
-3. O passageiro paga pelo app do banco.
-4. O motorista confere o crédito e toca em **“Já recebi o pagamento”**. O app
+1. No primeiro uso, abra **Configurações** e cadastre sua chave PIX e o nome
+   que deve aparecer no comprovante. O padrão BR Code limita nome a 25 e cidade
+   a 15 caracteres (acentos são removidos automaticamente).
+2. Ao salvar/editar uma corrida, o app pergunta: **“Gerar QR Code PIX?”**.
+3. Se aceitar, ele gera o **BR Code estático** com valor, a sua chave, nome e
+   cidade cadastrados e um `txid` único da corrida — funciona para qualquer
+   tipo de chave.
+4. O passageiro paga pelo app do banco.
+5. O motorista confere o crédito e toca em **“Já recebi o pagamento”**. O app
    grava `payment_status = 'pago'`, `paid_at` e exibe a **mensagem de
    confirmação de pagamento**.
+
+Se a chave não estiver cadastrada, o diálogo mostra um aviso com link direto
+para Configurações: o app nunca gera um QR Code com a chave de outra pessoa.
 
 **Importante:** QR Code estático **não envia callback** para o app. A
 confirmação é manual (e honesta). Para confirmação automática de verdade, é
@@ -380,7 +507,7 @@ com `npm test`.
 
 ```bash
 git add .
-git commit -m "RotaRendaComLucro 2.1: abastecimento rateado e rota no mapa"
+git commit -m "RotaRendaComLucro 2.2: chave PIX por motorista e correcao ao salvar"
 git push origin main
 ```
 
@@ -395,8 +522,19 @@ git push origin main
    | --- | --- |
    | `NEXT_PUBLIC_SUPABASE_URL` | URL do projeto Supabase |
    | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | anon key do projeto Supabase |
+   | `SUPABASE_SERVICE_ROLE_KEY` | service role key (somente servidor) |
+   | `NEXT_PUBLIC_SITE_URL` | URL pública de produção (ex.: `https://rotalucro.vercel.app`) |
+   | `ADMIN_EMAILS` | e-mails de administrador, separados por vírgula |
+   | `MERCADO_PAGO_ACCESS_TOKEN` | access token do Checkout Pro (opcional) |
+   | `MERCADO_PAGO_WEBHOOK_SECRET` | segredo do webhook (opcional, recomendado) |
+   | `MANUAL_PIX_KEY` / `MANUAL_PIX_KEY_TYPE` | PIX de recebimento do SaaS (opcional) |
+   | `MANUAL_PIX_NAME` / `MANUAL_PIX_CITY` | nome e cidade do recebedor (opcional) |
+   | `NEXT_PUBLIC_SUPPORT_WHATSAPP` | WhatsApp de suporte (opcional) |
 
 4. **Deploy**. Cada `git push` na `main` gera um novo deploy de produção.
+5. No painel do **Mercado Pago → Webhooks**, cadastre
+   `https://SEUDOMINIO/api/billing/webhook` para o evento de pagamentos
+   (`payment`) e copie o segredo para `MERCADO_PAGO_WEBHOOK_SECRET`.
 
 > Sem as variáveis o app abre com um aviso amarelo de configuração — não quebra.
 
