@@ -4,7 +4,7 @@
 - **Data do incidente:** 14/12/2026, por volta de **18:15 (horário local, UTC-3)**
 - **Data do relatório:** 14/12/2026
 - **Severidade:** Média/Alta (bloqueou o registro de novas corridas)
-- **Status:** Causa raiz identificada; contorno disponível; correção de código pendente de publicação
+- **Status:** Corrigido em 20/12/2026 (parcela nunca negativa; combustível opcional)
 - **Componente:** rateio de combustível (`src/lib/fuel-allocation.ts`) + restrição do banco (`public.rides`)
 
 ## 1. Resumo

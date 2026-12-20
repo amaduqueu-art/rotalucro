@@ -93,7 +93,8 @@ export function useRides({ enabled = true }: UseRidesOptions = {}): UseRidesResu
 
       const adjusted = loaded.map((ride) => {
         const allocation = allocations.get(ride.id) ?? { cost: 0, quantity: 0 };
-        const cost = roundMoney(allocation.cost);
+        // Defesa extra: a parcela nunca pode ser negativa (constraint do banco).
+        const cost = Math.max(0, roundMoney(allocation.cost));
 
         if (Math.abs(ride.fuel_cost - cost) >= 0.005) {
           changed.push({ ...ride, fuel_cost: cost });

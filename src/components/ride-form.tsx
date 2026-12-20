@@ -366,7 +366,9 @@ export function RideForm({ ride, initialFare }: RideFormProps) {
       }
 
       // O abastecimento é rateado pelo app; o banco só recebe a parcela.
-      const fuelCost = round(previewAllocation.cost, 2);
+      // Sem abastecimento (ou com a janela esgotada) a parcela é 0: o
+      // combustível é opcional e nunca derruba o salvamento da corrida.
+      const fuelCost = Math.max(0, round(previewAllocation.cost, 2));
       const extras = round(parseDecimal(extraExpenses) ?? 0, 2);
       const alreadyPaid = ride?.payment_status === 'pago';
 

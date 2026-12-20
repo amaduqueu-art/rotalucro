@@ -10,7 +10,12 @@ import type { FuelRefuel, Ride } from '@/lib/supabase/types';
  * aos KM rodados (ou em partes iguais quando não há KM informado).
  *
  * A soma das parcelas de um abastecimento é SEMPRE igual ao seu custo total
- * (a sobra dos arredondamentos vai para a última corrida do intervalo).
+ * (a sobra dos arredondamentos vai para a corrida mais recente do intervalo).
+ *
+ * Garantias:
+ * - nenhuma parcela é negativa (a restrição do banco exige fuel_cost >= 0);
+ * - a ordem da lista de corridas não altera o resultado;
+ * - sem abastecimento (ou com ele já esgotado), a parcela é 0.
  */
 export interface FuelAllocation {
   cost: number;
@@ -55,10 +60,18 @@ export function allocateFuel(
     const next = ordered[index + 1];
     const end = next ? new Date(next.fueled_at).getTime() : Infinity;
 
-    const candidates = rides.filter((ride) => {
-      const time = new Date(ride.ride_at).getTime();
-      return Number.isFinite(time) && time >= start && time < end;
-    });
+    // Ordena cronologicamente antes de ratear: a sobra dos centavos cai na
+    // corrida mais recente, não importa a ordem em que a lista chegou (o app
+    // carrega as corridas da mais nova para a mais antiga).
+    const candidates = rides
+      .filter((ride) => {
+        const time = new Date(ride.ride_at).getTime();
+        return Number.isFinite(time) && time >= start && time < end;
+      })
+      .sort(
+        (a, b) =>
+          new Date(a.ride_at).getTime() - new Date(b.ride_at).getTime(),
+      );
 
     if (candidates.length === 0) return;
 
@@ -70,23 +83,33 @@ export function allocateFuel(
     const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
     if (totalWeight <= 0) return;
 
-    let costUsed = 0;
-    let quantityUsed = 0;
+    let remainingCost = refuel.total_cost;
+    let remainingQuantity = refuel.quantity;
 
     candidates.forEach((ride, position) => {
       const current = result.get(ride.id) ?? { cost: 0, quantity: 0 };
       const isLast = position === candidates.length - 1;
       const share = weights[position] / totalWeight;
 
+      // Cada parcela é limitada ao que ainda resta do abastecimento e nunca
+      // fica negativa: com a janela esgotada, o arredondamento das parcelas
+      // anteriores podia superar o total e gerar -0,01 na última corrida
+      // (incidente de 14/12/2026, constraint rides_fuel_cost_non_negative).
       const cost = isLast
-        ? round(refuel.total_cost - costUsed, 2)
-        : round(refuel.total_cost * share, 2);
+        ? Math.max(0, round(remainingCost, 2))
+        : Math.min(
+            Math.max(0, round(refuel.total_cost * share, 2)),
+            Math.max(0, round(remainingCost, 2)),
+          );
       const quantity = isLast
-        ? round(refuel.quantity - quantityUsed, 2)
-        : round(refuel.quantity * share, 2);
+        ? Math.max(0, round(remainingQuantity, 2))
+        : Math.min(
+            Math.max(0, round(refuel.quantity * share, 2)),
+            Math.max(0, round(remainingQuantity, 2)),
+          );
 
-      costUsed += cost;
-      quantityUsed += quantity;
+      remainingCost = round(Math.max(0, remainingCost - cost), 2);
+      remainingQuantity = round(Math.max(0, remainingQuantity - quantity), 2);
 
       result.set(ride.id, {
         cost: round(current.cost + cost, 2),

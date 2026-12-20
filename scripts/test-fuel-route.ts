@@ -174,6 +174,46 @@ check('rideDistanceKm usa a coluna gerada ou calcula KM final - inicial', () => 
   assert.equal(rideDistanceKm({ ...item, distance_km: null, km_final: null }), 0);
 });
 
+check('janela esgotada: parcela nunca fica negativa (incidente 14/12)', () => {
+  // R$ 0,03 em 5 corridas iguais: cada parcela cheia arredonda para R$ 0,01
+  // e a última ficaria com R$ -0,01 no rateio antigo, violando a constraint
+  // rides_fuel_cost_non_negative no banco.
+  const refuels = [refuel('r1', 0, 0.03)];
+  const rides = Array.from({ length: 5 }, (_, index) =>
+    ride(`c${index}`, 1 + index, 10, 10),
+  );
+
+  const allocation = allocateFuel(refuels, rides);
+  const costs = rides.map((item) => allocation.get(item.id)?.cost ?? 0);
+
+  assert.ok(costs.every((value) => value >= 0), `custos negativos: ${costs}`);
+  assert.equal(money(costs.reduce((sum, value) => sum + value, 0)), 0.03);
+});
+
+check('rateio é o mesmo com a lista em ordem crescente ou decrescente', () => {
+  const refuels = [refuel('r1', 0, 57.41, 11.74)];
+  const rides = [
+    ride('a', 1, 10, 2),
+    ride('b', 2, 10, 3),
+    ride('c', 3, 10, 5),
+    ride('d', 4, 10, 7),
+    ride('e', 5, 10, 1),
+  ];
+
+  const asc = allocateFuel(refuels, rides);
+  const desc = allocateFuel(refuels, [...rides].reverse());
+
+  for (const item of rides) {
+    assert.deepEqual(desc.get(item.id), asc.get(item.id));
+  }
+
+  const sum = rides.reduce(
+    (total, item) => total + (asc.get(item.id)?.cost ?? 0),
+    0,
+  );
+  assert.equal(money(sum), 57.41);
+});
+
 // ---------------------------------------------------------------------------
 // Rota e distância
 // ---------------------------------------------------------------------------
